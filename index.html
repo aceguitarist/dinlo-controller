@@ -76,7 +76,10 @@ function start(){
   } }, 12000);
   peer.on('open', ()=>{ clearTimeout(slow);
     conn = peer.connect(PREFIX+pin, {reliable:true});
-    conn.on('open', ()=>{ setConn(true,'connected'); const sv = localStorage.getItem('dinloTeam:'+pin); if(sv!==null && /^[0-2]$/.test(sv)){ send({k:'join',team:+sv,force:true}); } });
+    setConn(false,'linking to the game');
+    clearTimeout(slow); slow = setTimeout(()=>{ if(conn && !conn.open){ setConn(false,'no link');
+      showMsg("Found the game, but can't link to it", "This phone reached the service and found the game, but the direct link to the PC is blocked. This usually means the phone and the PC are not on the same Wi-Fi network (a guest network, a VPN, or a PC on a separate wired network). Put both on the same Wi-Fi, turn off VPNs, then try again.", false, true); } }, 15000);
+    conn.on('open', ()=>{ clearTimeout(slow); setConn(true,'connected'); const sv = localStorage.getItem('dinloTeam:'+pin); if(sv!==null && /^[0-2]$/.test(sv)){ send({k:'join',team:+sv,force:true}); } });
     conn.on('data', onData);
     conn.on('close', ()=>{ if(kicked) return; setConn(false,'reconnecting'); again(); });
     conn.on('error', ()=>{ setConn(false,'reconnecting'); again(); });
