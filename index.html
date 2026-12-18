@@ -40,6 +40,13 @@ input{font:inherit;font-size:2.4rem;text-align:center;letter-spacing:.5em;paddin
 .timer{text-align:center;font-size:1.2rem}.timer.urgent{color:#ff6b78}
 @keyframes pulse{50%{transform:scale(1.04)}}
 .pulse{animation:pulse 1s infinite}
+.ducks{display:grid;grid-template-columns:1fr 1fr;gap:.55rem}
+.ducks button{display:flex;align-items:center;gap:.5rem;justify-content:flex-start;background:rgba(255,255,255,.1);color:#fff;box-shadow:none;font-size:.95rem;padding:.75rem .6rem;text-align:left;letter-spacing:.02em;text-transform:none;border:2px solid transparent;line-height:1.15}
+.ducks button i{flex:none;width:1.5rem;height:1.5rem;border-radius:50%;background:var(--dc);display:inline-block}
+.ducks button small{display:block;opacity:.7;font-size:.8rem}
+.ducks button.sel{border-color:var(--dc);background:rgba(255,255,255,.2)}
+.who{font-size:2.6rem;text-align:center;font-weight:bold;color:var(--tc);line-height:1.1;letter-spacing:.04em;text-transform:uppercase}
+.ans{font-size:1.5rem;letter-spacing:.01em;text-align:left;padding:.9rem 1rem;user-select:text;-webkit-user-select:text}
 </style>
 </head>
 <body>
@@ -56,7 +63,7 @@ const rnd = (n,a) => { let s=''; for(let i=0;i<n;i++) s+=a[Math.floor(Math.rando
 const CODE_RE = /^[a-z0-9]{6}$/;
 let code = ((location.hash||'').replace('#','').toLowerCase().match(/[a-z0-9]{6}/)||[''])[0] || localStorage.getItem('dinloCode') || '';
 let cid = localStorage.getItem('dinloCid'); if(!/^[a-z0-9]{10}$/.test(cid||'')){ cid = rnd(10,'abcdefghijklmnopqrstuvwxyz0123456789'); localStorage.setItem('dinloCid',cid); }
-let es = null, hello = null, myTeam = -1, state = null, lastKey = '', kicked = false, lastN = 0, lastPong = 0, hb = null, probe = null, watch = null;
+let typed = '', sentQ = -1, es = null, hello = null, myTeam = -1, state = null, lastKey = '', kicked = false, lastN = 0, lastPong = 0, hb = null, probe = null, watch = null;
 window.addEventListener('error', e=>{ if(!main.innerHTML.trim()) main.innerHTML = '<h1>Something went wrong</h1><p class="small">'+String(e.message||e).replace(/</g,'&lt;')+'</p>'; });
 const buzz = p => { try{ navigator.vibrate && navigator.vibrate(p); }catch(e){} };
 
@@ -156,7 +163,37 @@ function render(){
   const head = `<p class="bank">Bank: <b class="gold">${fmt(s.bank||0)}</b></p>`;
   let key, html, after;
   if(!s.g || s.ph==='rules'){
-    key='wait'; html = `<h1>Waiting</h1><p>Your captain controls appear when a gambling game starts.</p>`;
+    key='wait'; html = `<h1>Waiting</h1><p>Your captain controls appear when a game with phones starts.</p>`;
+  } else if(s.g==='dk'){
+    if(s.ph==='bet'){
+      key='dk|'+s.d+'|'+s.a+'|'+s.all+'|'+s.bank+'|'+s.round;
+      html = `<h1>Race ${s.round} of ${s.rounds}</h1>${head}<p class="${s.d>=0&&s.a?'safe':''}">${s.d>=0&&s.a?'#'+(s.d+1)+' '+esc(s.ducks[s.d].n)+' - '+fmt(s.a):(s.d>=0?'Now pick a bet':'Pick a duck, then a bet')}</p>
+        <div class="ducks">${s.ducks.map((d,i)=>`<button data-d="${i}" class="${s.d===i?'sel':''}" style="--dc:${d.col}"><i></i><span>#${i+1} ${esc(d.n)}<small>${d.odds}x</small></span></button>`).join('')}</div>${chipsHtml(s)}`;
+      after = ()=>{ bindChips(); main.querySelectorAll('.ducks button').forEach(b=> b.onclick = ()=>{ buzz(15); send({k:'pick',d:+b.dataset.d}); }); };
+    } else if(s.ph==='race'){ key='dkrace|'+s.d+'|'+s.a; html = `<h1 class="pulse">They're off!</h1><p>${fmt(s.a)} on #${s.d+1} ${esc(s.ducks[s.d].n)}. Watch the TV.</p>`; }
+    else if(s.ph==='result' && s.res){ const r = s.res; key='dkres|'+JSON.stringify(r)+'|'+s.bank;
+      html = `<h1 class="${r.win?'safe':'lost'}">${r.win?'Winner!':'Beaten'}</h1><p>${r.win?'#'+(r.d+1)+' '+esc(s.ducks[r.d].n)+' won it':'#'+(r.first+1)+' '+esc(s.ducks[r.first].n)+' won, you backed #'+(r.d+1)}</p><div class="big ${r.delta>=0?'safe':'lost'}">${r.delta>=0?'+':'-'}${fmt(Math.abs(r.delta))}</div><p class="bank">Bank: <b class="gold">${fmt(s.bank||0)}</b></p>`; }
+    else if(s.ph==='final'){ key='dkfinal|'+s.bank; html = `<h1>Final standings</h1>${head}<p>See the TV for presents.</p>`; }
+    else { key='dkw'; html = `<h1>Waiting</h1><p>The next race opens soon.</p>`; }
+  } else if(s.g==='mq'){
+    const who = esc(s.who||'');
+    if(!s.who){ key='mqno'; html = `<h1>Movie quiz</h1><p>Your team has no players set for the quiz. The host can set them on the TV.</p>`; }
+    else if(s.ph==='title'){ key='mqt|'+s.pl.join(); html = `<h1>Movie quiz</h1><p>On your team: <b class="gold">${s.pl.map(esc).join(' and ')}</b>. You take turns, one question each.</p><p>First up: <b class="gold">${who}</b></p>`; }
+    else if(s.ph==='ready'){ key='mqr|'+s.q+'|'+s.who; html = `<h1>Question ${s.q+1} of ${s.n}</h1><p>Hand the phone to</p><div class="who">${who}</div><p class="small">Type the film when the clip plays.</p>`; }
+    else if(s.ph==='guess'){
+      if(s.locked){ key='mqlock|'+s.q; html = `<h1 class="safe">Locked in</h1><p>${esc(s.said)}</p><p class="small">Eyes on the TV.</p>`; }
+      else { key='mqg|'+s.q; html = `<h1>${who}: what film?</h1><div class="timer" id="tm"></div><input id="ans" class="ans" maxlength="80" autocomplete="off" autocorrect="off" autocapitalize="words" spellcheck="false" placeholder="Type the film"><button id="send">Lock it in</button>`;
+        after = ()=>{ const i=$('ans'); i.value = typed; i.focus(); let tmr=null; i.oninput = ()=>{ typed = i.value; clearTimeout(tmr); tmr = setTimeout(()=>send({k:'ans',q:s.q,t:typed,final:false}),250); };
+          $('send').onclick = ()=>{ typed = i.value; buzz(30); send({k:'ans',q:s.q,t:typed,final:true}); sentQ = s.q; }; }; }
+    } else if(s.ph==='guessed'){
+      if(!s.locked && sentQ!==s.q){ sentQ = s.q; send({k:'ans',q:s.q,t:typed,final:true}); }
+      key='mqg2|'+s.q+'|'+s.locked; html = `<h1>Time's up</h1><p>${s.said||typed?'Sent: '+esc(s.said||typed):'No answer sent.'}</p><p class="small">Eyes on the TV.</p>`; }
+    else if(s.ph==='reveal'){ key='mqrv'; html = `<h1>Here it comes...</h1><p>Eyes on the TV.</p>`; }
+    else if(s.ph==='revealed'){ const r = s.res; key='mqrd|'+s.q+'|'+(r?r.ok:'n');
+      html = `<h1 class="${r&&r.ok?'safe':'lost'}">${r&&r.ok?'Correct! +1':'Not this time'}</h1><p>It was <b class="gold">${esc(r?r.film:'')}</b></p>${s.nx?`<p>Next question: hand the phone to</p><div class="who">${esc(s.nx)}</div>`:'<p>That was the last one.</p>'}`; }
+    else if(s.ph==='end'){ key='mqend|'+s.score; html = `<h1>That's a wrap!</h1><div class="big gold">${s.score} / ${s.n}</div><p>Your team's score on the phone. The TV has the rest.</p>`; }
+    else { key='mqx'; html = `<h1>Movie quiz</h1><p>Hang on.</p>`; }
+    if(s.ph!=='guess' && s.ph!=='guessed') typed = s.ph==='ready' ? '' : typed;
   } else if(s.ph==='bet'){
     key='bet|'+s.a+'|'+s.all+'|'+s.bank; html = `<h1>Place your bet</h1>${head}<p class="${s.a?'safe':''}">${s.a?'Betting '+fmt(s.a)+' - waiting for the others':'Pick an amount'}</p>${chipsHtml(s)}`; after = bindChips;
   } else if(s.g==='sc'){
@@ -186,7 +223,7 @@ function render(){
   if(key!==lastKey){ lastKey = key; main.innerHTML = html; if(after) after(); }
   // live numbers that change every frame without rebuilding the screen
   if(s.g==='sc' && s.ph==='fly' && s.cash==null && $('cm')){ $('cm').textContent = s.m.toFixed(2)+'x'; $('cv').textContent = 'CASH OUT ' + fmt(s.a*s.m); }
-  if(s.g==='pc' && $('tm')){ const tm=$('tm'); tm.textContent = s.left+'s'; tm.className = 'timer'+(s.left<=5?' urgent':''); }
+  if((s.g==='pc' || (s.g==='mq' && s.ph==='guess')) && $('tm')){ const tm=$('tm'); tm.textContent = s.left+'s'; tm.className = 'timer'+(s.left<=5?' urgent':''); }
 }
 function resultHtml(s){
   const r = s.res;
