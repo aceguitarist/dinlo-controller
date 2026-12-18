@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0b1a12">
+<meta name="robots" content="noindex,nofollow">
+<title>Dinlo Controller</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+html,body{margin:0;height:100%;background:#0b1a12;color:#f4ead0;font-family:Georgia,'Times New Roman',serif;overscroll-behavior:none;user-select:none;-webkit-user-select:none}
+body{display:flex;flex-direction:column;min-height:100dvh;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  background:radial-gradient(120% 80% at 50% 0%,#17382a 0%,#0b1a12 60%,#060d09 100%)}
+#bar{display:flex;align-items:center;justify-content:space-between;gap:.6rem;padding:.7rem 1rem;border-bottom:3px solid var(--tc,#ffd24d);background:rgba(0,0,0,.35);font-size:.95rem;letter-spacing:.04em}
+#bar b{color:var(--tc,#ffd24d);font-size:1.15rem;letter-spacing:.08em;text-transform:uppercase}
+#conn{font-size:.8rem;opacity:.8}
+#conn::before{content:'';display:inline-block;width:.6em;height:.6em;border-radius:50%;background:#ff6b78;margin-right:.4em}
+#conn.ok::before{background:#5cff9a}
+main{flex:1;display:flex;flex-direction:column;justify-content:center;gap:1rem;padding:1.2rem;max-width:560px;width:100%;margin:0 auto}
+h1{margin:0;text-align:center;font-size:1.7rem;color:#ffd24d;letter-spacing:.06em;text-transform:uppercase}
+p{margin:0;text-align:center;line-height:1.4;opacity:.9}
+.small{font-size:.85rem;opacity:.7}
+.big{font-size:3.4rem;text-align:center;font-weight:bold;line-height:1;font-variant-numeric:tabular-nums}
+.bank{text-align:center;font-size:1rem;opacity:.85}
+button{font:inherit;color:#111;border:0;border-radius:14px;padding:1.1rem;font-size:1.3rem;font-weight:bold;letter-spacing:.06em;text-transform:uppercase;background:var(--tc,#ffd24d);box-shadow:0 0 18px color-mix(in srgb,var(--tc,#ffd24d) 55%,transparent)}
+button:active:not(:disabled){transform:scale(.97);filter:brightness(1.15)}
+button:disabled{opacity:.35;box-shadow:none}
+button.ghost{background:rgba(255,255,255,.1);color:#f4ead0;box-shadow:none;font-size:1rem;padding:.8rem}
+input{font:inherit;font-size:2.4rem;text-align:center;letter-spacing:.5em;padding:.8rem .5rem;border-radius:14px;border:2px solid #ffd24d;background:rgba(0,0,0,.4);color:#fff;width:100%}
+.chips{display:grid;grid-template-columns:1fr 1fr;gap:.7rem}
+.chips button{background:rgba(255,255,255,.12);color:#fff;box-shadow:none;font-size:1.5rem}
+.chips button.sel{background:var(--tc);color:#111;box-shadow:0 0 18px var(--tc)}
+.chips button.allin{grid-column:1/-1;border:2px solid #ff8a3d;color:#ff8a3d;background:transparent}
+.chips button.allin.sel{background:#ff8a3d;color:#111}
+#cashBtn{font-size:2.2rem;padding:3.2rem 1rem;border-radius:22px;box-shadow:0 0 40px var(--tc)}
+#cashBtn small{display:block;font-size:1.1rem;opacity:.75;margin-top:.4rem;letter-spacing:.04em}
+.row2{display:grid;grid-template-columns:1fr;gap:.9rem}
+.jump{font-size:2rem;padding:2.2rem 1rem}
+.safe{color:#5cff9a}.lost{color:#ff6b78}.gold{color:#ffd24d}
+.timer{text-align:center;font-size:1.2rem}.timer.urgent{color:#ff6b78}
+@keyframes pulse{50%{transform:scale(1.04)}}
+.pulse{animation:pulse 1s infinite}
+</style>
+</head>
+<body>
+<div id="bar"><b id="who">Dinlo Xmas</b><span id="conn">connecting</span></div>
+<main id="main"></main>
+<script src="peerjs.min.js"></script>
+<script>
+(function(){
+const PREFIX = 'dinlo-xmas-';
+const $ = id => document.getElementById(id);
+const main = $('main');
+const fmt = n => Math.round(n).toLocaleString() + ' SB';
+let pin = (location.hash.match(/\d{4}/)||[''])[0] || localStorage.getItem('dinloPin') || '';
+let peer = null, conn = null, hello = null, myTeam = -1, state = null, retry = null, lastKey = '', kicked = false;
+const buzz = p => { try{ navigator.vibrate && navigator.vibrate(p); }catch(e){} };
+
+function setConn(ok,text){ const c=$('conn'); c.className = ok?'ok':''; c.textContent = text; }
+function colour(c){ document.body.style.setProperty('--tc', c||'#ffd24d'); }
+function send(o){ try{ if(conn && conn.open) conn.send(o); }catch(e){} }
+
+function start(){
+  clearTimeout(retry);
+  if(!/^\d{4}$/.test(pin)){ showPin(); return; }
+  localStorage.setItem('dinloPin', pin);
+  setConn(false,'connecting');
+  try{ if(peer) peer.destroy(); }catch(e){}
+  peer = new Peer(undefined, {debug:0});
+  peer.on('open', ()=>{
+    conn = peer.connect(PREFIX+pin, {reliable:true});
+    conn.on('open', ()=>{ setConn(true,'connected'); const sv = localStorage.getItem('dinloTeam:'+pin); if(sv!==null && /^[0-2]$/.test(sv)){ send({k:'join',team:+sv,force:true}); } });
+    conn.on('data', onData);
+    conn.on('close', ()=>{ if(kicked) return; setConn(false,'reconnecting'); again(); });
+    conn.on('error', ()=>{ setConn(false,'reconnecting'); again(); });
+  });
+  peer.on('error', e=>{
+    if(e && e.type==='peer-unavailable'){ setConn(false,'game not found'); showMsg('Game not found','Check the 4 digit code on the TV, and that the phones button is open on the show.', true); }
+    else setConn(false,'no connection');
+    again(4000);
+  });
+  peer.on('disconnected', ()=>{ setConn(false,'reconnecting'); again(); });
+}
+function again(ms){ clearTimeout(retry); retry = setTimeout(start, ms||2500); }
+
+function onData(d){
+  if(!d || !d.k) return;
+  if(d.k==='hello'){ hello = d; if(myTeam<0) showTeams(); }
+  else if(d.k==='joined'){ myTeam = d.team; localStorage.setItem('dinloTeam:'+pin, myTeam); colour(hello&&hello.cols[myTeam]); lastKey=''; }
+  else if(d.k==='taken'){ showTaken(d.team); }
+  else if(d.k==='kicked'){ kicked = true; myTeam = -1; localStorage.removeItem('dinloTeam:'+pin); clearTimeout(retry); setConn(false,'removed'); colour('#ffd24d'); showMsg('Removed','The host removed this phone, or another phone took over your team. Reload this page to join again.'); }
+  else if(d.k==='s'){ state = d; if(hello && d.names) hello.names = d.names; if(myTeam>=0) render(); }
+}
+
+function showPin(){
+  setConn(false,'enter code'); colour('#ffd24d'); $('who').textContent='Dinlo Xmas';
+  main.innerHTML = `<h1>Join the game</h1><p>Type the 4 digit code shown on the TV.</p><input id="pin" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" placeholder="----"><button id="go">Join</button>`;
+  const i = $('pin'); i.focus();
+  $('go').onclick = ()=>{ if(/^\d{4}$/.test(i.value)){ pin = i.value; start(); } };
+  i.oninput = ()=>{ i.value = i.value.replace(/\D/g,'').slice(0,4); };
+}
+function showMsg(h,t,showPinBtn){
+  main.innerHTML = `<h1>${h}</h1><p>${t}</p>${showPinBtn?'<button class="ghost" id="chg">Enter a different code</button>':''}`;
+  const b = $('chg'); if(b) b.onclick = ()=>{ localStorage.removeItem('dinloPin'); pin=''; clearTimeout(retry); try{peer&&peer.destroy();}catch(e){} showPin(); };
+}
+function showTeams(){
+  if(!hello) return;
+  colour('#ffd24d'); $('who').textContent = 'Pick your team';
+  main.innerHTML = `<h1>Who are you?</h1><p>One captain per team plays on the phone.</p>` +
+    [0,1,2].map(t=>`<button data-t="${t}" style="--tc:${hello.cols[t]}">${esc(hello.names[t])}${hello.taken[t]?' (has a captain)':''}</button>`).join('');
+  main.querySelectorAll('button').forEach(b=> b.onclick = ()=>send({k:'join',team:+b.dataset.t}));
+}
+function showTaken(t){
+  main.innerHTML = `<h1>Already taken</h1><p>${esc(hello?hello.names[t]:'That team')} already has a captain on a phone. If that is you (new phone or refresh), take over.</p>
+    <button id="take" style="--tc:${hello?hello.cols[t]:'#ffd24d'}">Take over</button><button class="ghost" id="back">Pick another team</button>`;
+  $('take').onclick = ()=>send({k:'join',team:t,force:true});
+  $('back').onclick = showTeams;
+}
+function esc(s){ return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+function chipsHtml(s){
+  return `<div class="chips">` + s.chips.map(a=>`<button data-a="${a}" class="${s.a===a&&!s.all?'sel':''}" ${a>s.bank?'disabled':''}>${a}</button>`).join('') +
+    `<button class="allin ${s.all?'sel':''}" data-a="${s.bank}" data-all="1">ALL IN &middot; ${fmt(s.bank)}</button></div>`;
+}
+function bindChips(){
+  main.querySelectorAll('.chips button').forEach(b=> b.onclick = ()=>{ buzz(15); send({k:'bet',a:+b.dataset.a,all:!!b.dataset.all}); });
+}
+
+// The screen is rebuilt only when what is shown changes, so a button never gets swapped out under a finger
+function render(){
+  const s = state, t = myTeam; if(!s) return;
+  colour(hello.cols[t]); $('who').textContent = hello.names[t];
+  const head = `<p class="bank">Bank: <b class="gold">${fmt(s.bank||0)}</b></p>`;
+  let key, html, after;
+  if(!s.g || s.ph==='rules'){
+    key='wait'; html = `<h1>Waiting</h1><p>Your captain controls appear when a gambling game starts.</p>`;
+  } else if(s.ph==='bet'){
+    key='bet|'+s.a+'|'+s.all+'|'+s.bank; html = `<h1>Place your bet</h1>${head}<p class="${s.a?'safe':''}">${s.a?'Betting '+fmt(s.a)+' - waiting for the others':'Pick an amount'}</p>${chipsHtml(s)}`; after = bindChips;
+  } else if(s.g==='sc'){
+    if(s.ph==='ready'){ key='scready'; html = `<h1>Get ready</h1>${head}<p>${fmt(s.a)} riding. The host launches the sleighs.</p>`; }
+    else if(s.ph==='count'){ key='sccount'; html = `<h1 class="pulse">Launching...</h1>${head}<p>Thumb ready. You cash out yourself, and the crash is the same for everyone.</p>`; }
+    else if(s.ph==='fly'){
+      if(s.cash!=null){ key='scsafe'+s.cash; html = `<h1 class="safe">Safe!</h1><div class="big safe">${s.cash.toFixed(2)}x</div><p>${fmt(s.a*s.cash)} banked. Watch the TV for the crash.</p>`; }
+      else { key='scfly'; html = `<button id="cashBtn"><span id="cm">CASH OUT</span><small id="cv"></small></button>`;
+        after = ()=>{ const b=$('cashBtn'); b.onpointerdown = e=>{ e.preventDefault(); buzz(40); send({k:'cash'}); }; }; }
+    } else if(s.ph==='crashed' || s.ph==='result'){
+      key='scres|'+s.ph+'|'+JSON.stringify(s.res)+'|'+s.bank; html = resultHtml(s);
+    } else { key='scfinal|'+s.bank; html = `<h1>Final standings</h1>${head}<p>See the TV for presents.</p>`; }
+  } else if(s.g==='pc'){
+    if(s.ph==='play' || s.ph==='settling'){
+      if(s.st==='cashed'){ key='pccash|'+s.pos; html = `<h1 class="safe">Banked!</h1><div class="big safe">${s.mult.toFixed(2)}x</div><p>${fmt(s.cashVal)} safe. Waiting for the others.</p>`; }
+      else if(s.st==='slipped'){ key='pcslip'; html = `<h1 class="lost">Splash!</h1><p>You slipped in. ${fmt(s.a)} gone.</p>`; }
+      else if(s.turn && !s.busy){
+        key='pcturn|'+s.pos; html = `<h1>Your turn</h1><div class="timer" id="tm"></div>
+          <div class="row2"><button class="jump" id="jb">JUMP<small style="display:block;font-size:1rem;opacity:.8;margin-top:.3rem">${s.nextMult.toFixed(2)}x &middot; ${s.pct}% safe</small></button>
+          ${s.pos>=1?`<button id="cb" style="--tc:#5cff9a">CASH OUT ${fmt(s.cashVal)}</button>`:''}</div>`;
+        after = ()=>{ $('jb').onclick = ()=>{ buzz(40); send({k:'jump'}); }; const c=$('cb'); if(c) c.onclick = ()=>{ buzz(40); send({k:'cash'}); }; };
+      } else { key='pcwait|'+s.pos+'|'+(s.busy?1:0); html = `<h1>${s.busy?'Hopping...':'Hang on'}</h1><p>${s.pos>0?'On floe '+s.pos+' ('+s.mult.toFixed(2)+'x). ':''}${s.busy?'':'Waiting for your turn. You get 25 seconds when it comes.'}</p>`; }
+    } else if(s.ph==='result'){ key='pcres|'+JSON.stringify(s.res)+'|'+s.bank; html = resultHtml(s); }
+    else { key='pcfinal|'+s.bank; html = `<h1>Final standings</h1>${head}<p>See the TV for presents.</p>`; }
+  } else { key='x'; html=''; }
+  if(key!==lastKey){ lastKey = key; main.innerHTML = html; if(after) after(); }
+  // live numbers that change every frame without rebuilding the screen
+  if(s.g==='sc' && s.ph==='fly' && s.cash==null && $('cm')){ $('cm').textContent = s.m.toFixed(2)+'x'; $('cv').textContent = 'CASH OUT ' + fmt(s.a*s.m); }
+  if(s.g==='pc' && $('tm')){ const tm=$('tm'); tm.textContent = s.left+'s'; tm.className = 'timer'+(s.left<=5?' urgent':''); }
+}
+function resultHtml(s){
+  const r = s.res;
+  if(!r) return `<h1>...</h1>`;
+  const won = r.won===undefined ? r.m!=null : r.won;
+  const d = r.delta;
+  const line = won ? `Cashed out at ${r.m.toFixed(2)}x` : (r.crash!=null ? `Crashed at ${(+r.crash).toFixed(2)}x` : 'Slipped on the ice');
+  return `<h1 class="${won?'safe':'lost'}">${won?'Nice one':'Ouch'}</h1><p>${line}</p>${d!=null?`<div class="big ${d>=0?'safe':'lost'}">${d>=0?'+':'-'}${fmt(Math.abs(d))}</div>`:''}<p class="bank">Bank: <b class="gold">${fmt(s.bank||0)}</b></p>`;
+}
+
+// keep the screen on while playing
+try{ if(navigator.wakeLock) navigator.wakeLock.request('screen').catch(()=>{}); document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible' && navigator.wakeLock) navigator.wakeLock.request('screen').catch(()=>{}); }); }catch(e){}
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible' && conn && !conn.open) start(); });
+
+start();
+})();
+</script>
+</body>
+</html>
