@@ -53,7 +53,8 @@ const $ = id => document.getElementById(id);
 const main = $('main');
 const fmt = n => Math.round(n).toLocaleString() + ' SB';
 let pin = (location.hash.match(/\d{4}/)||[''])[0] || localStorage.getItem('dinloPin') || '';
-let peer = null, conn = null, hello = null, myTeam = -1, state = null, retry = null, lastKey = '', kicked = false;
+let peer = null, conn = null, hello = null, myTeam = -1, state = null, retry = null, lastKey = '', kicked = false, slow = null;
+window.addEventListener('error', e=>{ if(!main.innerHTML.trim()) main.innerHTML = '<h1>Something went wrong</h1><p class="small">'+String(e.message||e).replace(/</g,'&lt;')+'</p>'; });
 const buzz = p => { try{ navigator.vibrate && navigator.vibrate(p); }catch(e){} };
 
 function setConn(ok,text){ const c=$('conn'); c.className = ok?'ok':''; c.textContent = text; }
@@ -65,9 +66,15 @@ function start(){
   if(!/^\d{4}$/.test(pin)){ showPin(); return; }
   localStorage.setItem('dinloPin', pin);
   setConn(false,'connecting');
+  if(myTeam<0) main.innerHTML = `<h1>Connecting...</h1><p class="small">Code ${pin}</p>`;
+  if(typeof Peer==='undefined'){ showMsg('A file did not load','The connection library was blocked or failed to download. Reload the page. If it still fails, try Wi-Fi instead of mobile data (or the other way round).', false, true); return; }
   try{ if(peer) peer.destroy(); }catch(e){}
   peer = new Peer(undefined, {debug:0});
-  peer.on('open', ()=>{
+  clearTimeout(slow); slow = setTimeout(()=>{ if(!(conn && conn.open) && !peer.open){
+    setConn(false,'no signal');
+    showMsg("Can't reach the game service", `This phone can't get through to the connection service (${navigator.onLine?'online':'offline'}). Try switching this phone between Wi-Fi and mobile data, turn off any VPN or ad blocker, then retry.`, false, true);
+  } }, 12000);
+  peer.on('open', ()=>{ clearTimeout(slow);
     conn = peer.connect(PREFIX+pin, {reliable:true});
     conn.on('open', ()=>{ setConn(true,'connected'); const sv = localStorage.getItem('dinloTeam:'+pin); if(sv!==null && /^[0-2]$/.test(sv)){ send({k:'join',team:+sv,force:true}); } });
     conn.on('data', onData);
@@ -99,8 +106,10 @@ function showPin(){
   $('go').onclick = ()=>{ if(/^\d{4}$/.test(i.value)){ pin = i.value; start(); } };
   i.oninput = ()=>{ i.value = i.value.replace(/\D/g,'').slice(0,4); };
 }
-function showMsg(h,t,showPinBtn){
-  main.innerHTML = `<h1>${h}</h1><p>${t}</p>${showPinBtn?'<button class="ghost" id="chg">Enter a different code</button>':''}`;
+function showMsg(h,t,showPinBtn,retryBtn){
+  lastKey = '';
+  main.innerHTML = `<h1>${h}</h1><p>${t}</p>${retryBtn?'<button id="retry">Try again</button>':''}${showPinBtn?'<button class="ghost" id="chg">Enter a different code</button>':''}`;
+  const rb = $('retry'); if(rb) rb.onclick = ()=>{ kicked=false; start(); };
   const b = $('chg'); if(b) b.onclick = ()=>{ localStorage.removeItem('dinloPin'); pin=''; clearTimeout(retry); try{peer&&peer.destroy();}catch(e){} showPin(); };
 }
 function showTeams(){
