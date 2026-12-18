@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0b1a12">
+<meta name="robots" content="noindex,nofollow">
+<title>Dinlo Host Remote</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+html,body{margin:0;height:100%;background:#0b1a12;color:#f4ead0;font-family:Georgia,'Times New Roman',serif;overscroll-behavior:none;user-select:none;-webkit-user-select:none}
+body{display:flex;flex-direction:column;min-height:100dvh;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);background:radial-gradient(120% 80% at 50% 0%,#17382a 0%,#0b1a12 60%,#060d09 100%)}
+#bar{display:flex;align-items:center;justify-content:space-between;gap:.6rem;padding:.6rem 1rem;border-bottom:3px solid #ffd24d;background:rgba(0,0,0,.35);font-size:.9rem;letter-spacing:.04em}
+#bar b{color:#ffd24d;font-size:1.05rem;letter-spacing:.08em;text-transform:uppercase}
+#conn{font-size:.8rem;opacity:.85}
+#conn::before{content:'';display:inline-block;width:.6em;height:.6em;border-radius:50%;background:#ff6b78;margin-right:.4em}
+#conn.ok::before{background:#5cff9a}
+main{flex:1;display:flex;flex-direction:column;gap:.8rem;padding:.9rem;max-width:560px;width:100%;margin:0 auto}
+h1{margin:0;text-align:center;font-size:1.5rem;color:#ffd24d;letter-spacing:.06em;text-transform:uppercase}
+p{margin:0;text-align:center;line-height:1.4;opacity:.9}
+.small{font-size:.85rem;opacity:.7}
+button{font:inherit;color:#111;border:0;border-radius:14px;padding:1rem;font-size:1.1rem;font-weight:bold;letter-spacing:.05em;text-transform:uppercase;background:#ffd24d;box-shadow:0 0 14px rgba(255,210,77,.35)}
+button:active:not(:disabled){transform:scale(.97);filter:brightness(1.15)}
+button:disabled{opacity:.35;box-shadow:none}
+button.ghost{background:rgba(255,255,255,.12);color:#f4ead0;box-shadow:none}
+button.warn{background:#ff8a3d;color:#111}
+button.go{background:#5cff9a;box-shadow:0 0 14px rgba(92,255,154,.35)}
+.now{background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.18);border-radius:14px;padding:.8rem;text-align:center}
+.now b{display:block;font-size:1.35rem;color:#ffd24d;letter-spacing:.05em;text-transform:uppercase}
+.now span{font-size:.95rem;opacity:.8}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:.7rem}
+.pair .big{font-size:1.5rem;padding:1.5rem 1rem}
+.acts{display:flex;flex-direction:column;gap:.55rem}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:.6rem}
+.row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:.5rem}
+.sc{display:grid;grid-template-columns:1fr 1fr 1fr;gap:.5rem;text-align:center;font-size:.85rem}
+.sc div{background:rgba(0,0,0,.3);border-radius:10px;padding:.4rem}
+.sc b{display:block;font-size:1.5rem;color:#ffd24d}
+.mq{background:rgba(0,0,0,.35);border:1px solid #3399ff;border-radius:14px;padding:.8rem;display:flex;flex-direction:column;gap:.5rem}
+.mq .film{font-size:1.5rem;text-align:center;color:#fff;font-weight:bold}
+.mq .a{display:flex;justify-content:space-between;gap:.6rem;font-size:.95rem;border-top:1px solid rgba(255,255,255,.12);padding-top:.35rem}
+.ok{color:#5cff9a}.no{color:#ff6b78}
+details{background:rgba(0,0,0,.25);border-radius:12px;padding:.4rem .7rem}
+summary{padding:.5rem 0;font-size:1rem;letter-spacing:.05em;text-transform:uppercase}
+details .row{margin:.4rem 0}
+</style>
+</head>
+<body>
+<div id="bar"><b>Host remote</b><span id="conn">connecting</span></div>
+<main id="main"></main>
+<script>
+(function(){
+const DB = 'https://dinlo-xmas-default-rtdb.europe-west1.firebasedatabase.app';
+const $ = id => document.getElementById(id);
+const main = $('main');
+const rnd = (n,a) => { let s=''; for(let i=0;i<n;i++) s+=a[Math.floor(Math.random()*a.length)]; return s; };
+const esc = s => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const buzz = p => { try{ navigator.vibrate && navigator.vibrate(p); }catch(e){} };
+const CODE_RE = /^[a-z0-9]{6}$/, TOK_RE = /^[a-z0-9]{10}$/;
+// the QR link is  #roomcode.token ; after the first visit both are remembered so a refresh just works
+let code = '', token = '';
+const m = (location.hash||'').replace('#','').toLowerCase().match(/^([a-z0-9]{6})\.([a-z0-9]{10})$/);
+if(m){ code = m[1]; token = m[2]; try{ localStorage.setItem('dinloAdmin', code+'.'+token); }catch(e){} history.replaceState(null,'',location.pathname); }
+else { try{ const sv = (localStorage.getItem('dinloAdmin')||'').match(/^([a-z0-9]{6})\.([a-z0-9]{10})$/); if(sv){ code = sv[1]; token = sv[2]; } }catch(e){} }
+let cid = localStorage.getItem('dinloAdminCid'); if(!/^[a-z0-9]{10}$/.test(cid||'')){ cid = rnd(10,'abcdefghijklmnopqrstuvwxyz0123456789'); localStorage.setItem('dinloAdminCid',cid); }
+let es = null, st = null, lastN = 0, lastPong = 0, hb = null, probe = null, watch = null, lastKey = '', armed = null, armT = null, locked = false;
+
+function setConn(ok,text){ const c=$('conn'); c.className = ok?'ok':''; c.textContent = text; }
+const url = p => DB.replace(/\/$/,'') + '/rooms/' + code + p + '.json';
+function send(o){ try{ fetch(url('/up'), {method:'POST', body:JSON.stringify(Object.assign({k:'adm'}, o, {t:token, cid, ts:Date.now()}))}).catch(()=>{}); }catch(e){} }
+function cmd(c,extra){ buzz(25); send(Object.assign({c}, extra||{})); }
+function msg(h,t,retry){ lastKey=''; main.innerHTML = `<h1>${h}</h1><p>${t}</p>${retry?'<button id="retry">Try again</button>':''}`; const r=$('retry'); if(r) r.onclick = start; }
+
+function stop(){ try{ if(es) es.close(); }catch(e){} es = null; clearInterval(hb); clearInterval(probe); clearInterval(watch); }
+function start(){
+  stop(); st = null;
+  if(!CODE_RE.test(code) || !TOKEN_OK()){ setConn(false,'not paired'); msg('Not paired','On the laptop, press <b>H</b> on the show and scan the code that appears with this phone\'s camera.'); return; }
+  setConn(false,'connecting'); main.innerHTML = '<h1>Connecting...</h1>';
+  es = new EventSource(url('/down/'+cid));
+  es.addEventListener('put', onEvent); es.addEventListener('patch', onEvent);
+  es.onopen = ()=>{
+    setConn(false,'looking for the show');
+    let tries = 0; send({c:'hello'});
+    clearInterval(probe); probe = setInterval(()=>{ if(st){ clearInterval(probe); return; } tries++; if(tries>=5){ clearInterval(probe); setConn(false,'show not found'); msg('Show not found','Is the show open on the laptop with the pairing screen shown (press H)? Check you scanned the latest code.', true); return; } send({c:'hello'}); }, 2500);
+    clearInterval(hb); hb = setInterval(()=>send({k:'ping',c:'ping'}), 5000);
+    clearInterval(watch); watch = setInterval(()=>{ if(st && Date.now()-lastPong>20000) setConn(false,'show not responding'); }, 4000);
+  };
+  es.onerror = ()=>setConn(false,'reconnecting');
+}
+function TOKEN_OK(){ return TOK_RE.test(token); }
+function onEvent(ev){
+  let d; try{ d = JSON.parse(ev.data); }catch(e){ return; }
+  if(!d || d.data==null) return; const v = d.data;
+  if(typeof v!=='object' || (d.path && d.path!=='/')) return;
+  if(!(v.n>lastN) || !Array.isArray(v.ms)) return;
+  lastN = v.n; v.ms.forEach(onData);
+}
+function onData(d){
+  if(!d || !d.k) return; lastPong = Date.now();
+  if(d.k==='pong'){ if(st) setConn(true,'connected'); return; }
+  if(d.k==='adm-no'){ stop(); try{ localStorage.removeItem('dinloAdmin'); }catch(e){} setConn(false,'not paired'); msg('Not paired','This code is not accepted. Another phone may be the remote, or the code was replaced. Press <b>H</b> on the laptop and scan the newest code.'); return; }
+  if(d.k==='a'){ st = d; setConn(true,'connected'); render(); }
+}
+
+const DANGER = /end event|reset|award|finish|restart|replay|clear|delete|remove/i;
+function render(){
+  const s = st; if(!s) return;
+  const key = JSON.stringify([s.cur,s.title,s.sub,s.acts,s.scores,s.names,s.mq,s.pop,s.phones,armed]);
+  if(key===lastKey) return; lastKey = key;
+  const open = (document.querySelector('details')||{}).open;
+  let h = `<div class="now"><b>${esc(s.title)}</b><span>${esc(s.sub||'')}</span></div>`;
+  if(s.mq){
+    const q = s.mq;
+    h += `<div class="mq"><div class="film">${q.q>=0?esc(q.film):'Title screen'}</div><p class="small">${q.q>=0?'Answer to question '+(q.q+1)+' of '+q.n:'Press Next to begin'}</p>`;
+    h += (q.ans||[]).map(a=>`<div class="a"><span>${esc(s.names[a.t])}</span><span>${a.lock?'locked':(a.txt?'typing':'-')}${a.txt?' &middot; '+esc(a.txt):''} <b class="${a.ok?'ok':'no'}">${a.ok?'&#10003;':'&#10007;'}</b></span></div>`).join('');
+    h += `</div><div class="row3"><button class="ghost" data-key="1">Flip 1</button><button class="ghost" data-key="2">Flip 2</button><button class="ghost" data-key="3">Flip 3</button></div><button class="ghost" data-key="r">Replay clip</button>`;
+  }
+  h += `<div class="pair"><button class="big ghost" id="bk">&#9664; Back</button><button class="big go" id="nx">Next &#9654;</button></div>`;
+  if(s.acts && s.acts.length) h += `<div class="acts">` + s.acts.map((a,i)=>{ const danger = DANGER.test(a); const conf = armed===i; return `<button data-i="${i}" data-l="${esc(a)}" class="${conf?'warn':''}">${conf?'Tap again: ':''}${esc(a)}</button>`; }).join('') + `</div>`;
+  h += `<div class="row"><button class="ghost" id="esc">${s.pop?'Close pop-up':'Menu / Esc'}</button><button class="ghost" id="mute">Mute</button></div>`;
+  h += `<div class="sc">${[0,1,2].map(t=>`<div>${esc(s.names[t])}<b>${s.scores[t]}</b></div>`).join('')}</div>`;
+  h += `<details ${open?'open':''}><summary>Jump to a screen</summary><div class="row">${s.jump.map(j=>`<button class="ghost" data-go="${j[0]}">${esc(j[1])}</button>`).join('')}</div></details>`;
+  h += `<p class="small">Phones linked: ${s.phones}/3</p>`;
+  main.innerHTML = h;
+  $('bk').onclick = ()=>cmd('prev'); $('nx').onclick = ()=>cmd('next');
+  $('esc').onclick = ()=>cmd('esc'); $('mute').onclick = ()=>cmd('mute');
+  main.querySelectorAll('[data-key]').forEach(b=>b.onclick = ()=>cmd('key',{key:b.dataset.key}));
+  main.querySelectorAll('[data-go]').forEach(b=>b.onclick = ()=>{ if(confirm('Jump to '+b.textContent+'?')) cmd('go',{n:+b.dataset.go}); });
+  main.querySelectorAll('[data-i]').forEach(b=>b.onclick = ()=>{
+    const i = +b.dataset.i, l = b.dataset.l;
+    if(DANGER.test(l) && armed!==i){ armed = i; clearTimeout(armT); armT = setTimeout(()=>{ armed = null; lastKey=''; render(); },3000); lastKey=''; render(); buzz(15); return; }
+    armed = null; clearTimeout(armT); cmd('act',{i, l});
+  });
+}
+try{ if(navigator.wakeLock) navigator.wakeLock.request('screen').catch(()=>{}); }catch(e){}
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible'){ try{ if(navigator.wakeLock) navigator.wakeLock.request('screen').catch(()=>{}); }catch(e){} if(CODE_RE.test(code) && TOKEN_OK()) start(); } });
+start();
+})();
+</script>
+</body>
+</html>
