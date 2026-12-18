@@ -173,6 +173,7 @@ function render(){
     if(s.ph==='play' || s.ph==='settling'){
       if(s.st==='cashed'){ key='pccash|'+s.pos; html = `<h1 class="safe">Banked!</h1><div class="big safe">${s.mult.toFixed(2)}x</div><p>${fmt(s.cashVal)} safe. Waiting for the others.</p>`; }
       else if(s.st==='slipped'){ key='pcslip'; html = `<h1 class="lost">Splash!</h1><p>You slipped in. ${fmt(s.a)} gone.</p>`; }
+      else if(s.turn && s.hold){ key='pchold'; html = `<h1>Shot time!</h1><p>Your turn starts once the shot is done and the TV is cleared. Your 25 seconds have not started yet.</p>`; }
       else if(s.turn && !s.busy){
         key='pcturn|'+s.pos; html = `<h1>Your turn</h1><div class="timer" id="tm"></div>
           <div class="row2"><button class="jump" id="jb">JUMP<small style="display:block;font-size:1rem;opacity:.8;margin-top:.3rem">${s.nextMult.toFixed(2)}x &middot; ${s.pct}% safe</small></button>
