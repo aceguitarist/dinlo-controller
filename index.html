@@ -45,75 +45,86 @@ input{font:inherit;font-size:2.4rem;text-align:center;letter-spacing:.5em;paddin
 <body>
 <div id="bar"><b id="who">Dinlo Xmas</b><span id="conn">connecting</span></div>
 <main id="main"></main>
-<script src="peerjs.min.js"></script>
 <script>
 (function(){
-const PREFIX = 'dinlo-xmas-';
+// Phones and the show talk through a small Firebase Realtime Database over plain HTTPS, so Wi-Fi and router settings do not matter.
+const DB = 'https://dinlo-xmas-default-rtdb.europe-west1.firebasedatabase.app';
 const $ = id => document.getElementById(id);
 const main = $('main');
 const fmt = n => Math.round(n).toLocaleString() + ' SB';
-let pin = (location.hash.match(/\d{4}/)||[''])[0] || localStorage.getItem('dinloPin') || '';
-let peer = null, conn = null, hello = null, myTeam = -1, state = null, retry = null, lastKey = '', kicked = false, slow = null;
+const rnd = (n,a) => { let s=''; for(let i=0;i<n;i++) s+=a[Math.floor(Math.random()*a.length)]; return s; };
+const CODE_RE = /^[a-z0-9]{6}$/;
+let code = ((location.hash||'').replace('#','').toLowerCase().match(/[a-z0-9]{6}/)||[''])[0] || localStorage.getItem('dinloCode') || '';
+let cid = localStorage.getItem('dinloCid'); if(!/^[a-z0-9]{10}$/.test(cid||'')){ cid = rnd(10,'abcdefghijklmnopqrstuvwxyz0123456789'); localStorage.setItem('dinloCid',cid); }
+let es = null, hello = null, myTeam = -1, state = null, lastKey = '', kicked = false, lastN = 0, lastPong = 0, hb = null, probe = null, watch = null;
 window.addEventListener('error', e=>{ if(!main.innerHTML.trim()) main.innerHTML = '<h1>Something went wrong</h1><p class="small">'+String(e.message||e).replace(/</g,'&lt;')+'</p>'; });
 const buzz = p => { try{ navigator.vibrate && navigator.vibrate(p); }catch(e){} };
 
 function setConn(ok,text){ const c=$('conn'); c.className = ok?'ok':''; c.textContent = text; }
 function colour(c){ document.body.style.setProperty('--tc', c||'#ffd24d'); }
-function send(o){ try{ if(conn && conn.open) conn.send(o); }catch(e){} }
-
-function start(){
-  clearTimeout(retry);
-  if(!/^\d{4}$/.test(pin)){ showPin(); return; }
-  localStorage.setItem('dinloPin', pin);
-  setConn(false,'connecting');
-  if(myTeam<0) main.innerHTML = `<h1>Connecting...</h1><p class="small">Code ${pin}</p>`;
-  if(typeof Peer==='undefined'){ showMsg('A file did not load','The connection library was blocked or failed to download. Reload the page. If it still fails, try Wi-Fi instead of mobile data (or the other way round).', false, true); return; }
-  try{ if(peer) peer.destroy(); }catch(e){}
-  peer = new Peer(undefined, {debug:0});
-  clearTimeout(slow); slow = setTimeout(()=>{ if(!(conn && conn.open) && !peer.open){
-    setConn(false,'no signal');
-    showMsg("Can't reach the game service", `This phone can't get through to the connection service (${navigator.onLine?'online':'offline'}). Try switching this phone between Wi-Fi and mobile data, turn off any VPN or ad blocker, then retry.`, false, true);
-  } }, 12000);
-  peer.on('open', ()=>{ clearTimeout(slow);
-    conn = peer.connect(PREFIX+pin, {reliable:true});
-    setConn(false,'linking to the game');
-    clearTimeout(slow); slow = setTimeout(()=>{ if(conn && !conn.open){ setConn(false,'no link');
-      showMsg("Found the game, but can't link to it", "This phone reached the service and found the game, but the direct link to the PC is blocked. This usually means the phone and the PC are not on the same Wi-Fi network (a guest network, a VPN, or a PC on a separate wired network). Put both on the same Wi-Fi, turn off VPNs, then try again.", false, true); } }, 15000);
-    conn.on('open', ()=>{ clearTimeout(slow); setConn(true,'connected'); const sv = localStorage.getItem('dinloTeam:'+pin); if(sv!==null && /^[0-2]$/.test(sv)){ send({k:'join',team:+sv,force:true}); } });
-    conn.on('data', onData);
-    conn.on('close', ()=>{ if(kicked) return; setConn(false,'reconnecting'); again(); });
-    conn.on('error', ()=>{ setConn(false,'reconnecting'); again(); });
-  });
-  peer.on('error', e=>{
-    if(e && e.type==='peer-unavailable'){ setConn(false,'game not found'); showMsg('Game not found','Check the 4 digit code on the TV, and that the phones button is open on the show.', true); }
-    else setConn(false,'no connection');
-    again(4000);
-  });
-  peer.on('disconnected', ()=>{ setConn(false,'reconnecting'); again(); });
+const url = p => DB.replace(/\/$/,'') + '/rooms/' + code + p + '.json';
+function send(o){
+  try{ fetch(url('/up'), {method:'POST', body:JSON.stringify(Object.assign({}, o, {cid, ts:Date.now()}))}).catch(()=>{}); }catch(e){}
 }
-function again(ms){ clearTimeout(retry); retry = setTimeout(start, ms||2500); }
 
+function stop(){ try{ if(es) es.close(); }catch(e){} es = null; clearInterval(hb); clearInterval(probe); clearInterval(watch); }
+function start(){
+  stop(); kicked = false; hello = null;
+  if(!CODE_RE.test(code)){ showCode(); return; }
+  localStorage.setItem('dinloCode', code);
+  setConn(false,'connecting');
+  if(myTeam<0) main.innerHTML = `<h1>Connecting...</h1><p class="small">Code ${code.toUpperCase()}</p>`;
+  if(!/^https:\/\//.test(DB)){ showMsg('Not set up','This copy of the phone page has no database address yet.', false, false); return; }
+  es = new EventSource(url('/down/'+cid));
+  es.addEventListener('put', onEvent);
+  es.addEventListener('patch', onEvent);
+  es.onopen = ()=>{
+    setConn(false,'looking for the game');
+    // keep asking until the show answers, then keep a slow heartbeat so the show knows this phone is still here
+    let tries = 0; send({k:'ping'});
+    clearInterval(probe); probe = setInterval(()=>{ if(hello){ clearInterval(probe); return; } tries++; if(tries>=5){ clearInterval(probe); setConn(false,'game not found');
+      showMsg('Game not found','Check the game code on the TV, and that the Phones screen is open on the show.', true, true); return; } send({k:'ping'}); }, 2500);
+    clearInterval(hb); hb = setInterval(()=>send({k:'ping'}), 5000);
+    clearInterval(watch); watch = setInterval(()=>{ if(hello && myTeam>=0 && Date.now()-lastPong>20000) setConn(false,'show not responding'); }, 4000);
+  };
+  es.onerror = ()=>{ if(!kicked) setConn(false,'reconnecting'); };
+}
+function onEvent(ev){
+  let d; try{ d = JSON.parse(ev.data); }catch(e){ return; }
+  if(!d || d.data==null) return;
+  const v = d.data;
+  if(typeof v!=='object' || (d.path && d.path!=='/')) return;
+  if(!(v.n>lastN) || !Array.isArray(v.ms)) return;
+  lastN = v.n; v.ms.forEach(onData);
+}
 function onData(d){
   if(!d || !d.k) return;
-  if(d.k==='hello'){ hello = d; if(myTeam<0) showTeams(); }
-  else if(d.k==='joined'){ myTeam = d.team; localStorage.setItem('dinloTeam:'+pin, myTeam); colour(hello&&hello.cols[myTeam]); lastKey=''; }
+  lastPong = Date.now();
+  if(d.k==='pong'){ if(hello) setConn(true,'connected'); return; }
+  if(d.k==='hello'){
+    const first = !hello; hello = d; setConn(true,'connected');
+    const sv = localStorage.getItem('dinloTeam:'+code);
+    if(first && sv!==null && /^[0-2]$/.test(sv)) send({k:'join',team:+sv});
+    else if(myTeam<0) showTeams();
+  }
+  else if(d.k==='joined'){ myTeam = d.team; localStorage.setItem('dinloTeam:'+code, myTeam); colour(hello&&hello.cols[myTeam]); lastKey=''; if(state) render(); else main.innerHTML = '<h1>Joined</h1><p>Waiting for a game...</p>'; }
   else if(d.k==='taken'){ showTaken(d.team); }
-  else if(d.k==='kicked'){ kicked = true; myTeam = -1; localStorage.removeItem('dinloTeam:'+pin); clearTimeout(retry); setConn(false,'removed'); colour('#ffd24d'); showMsg('Removed','The host removed this phone, or another phone took over your team. Reload this page to join again.'); }
+  else if(d.k==='kicked'){ kicked = true; myTeam = -1; localStorage.removeItem('dinloTeam:'+code); stop(); setConn(false,'removed'); colour('#ffd24d'); showMsg('Removed','The host removed this phone, or another phone took over your team. Reload this page to join again.'); }
   else if(d.k==='s'){ state = d; if(hello && d.names) hello.names = d.names; if(myTeam>=0) render(); }
 }
 
-function showPin(){
-  setConn(false,'enter code'); colour('#ffd24d'); $('who').textContent='Dinlo Xmas';
-  main.innerHTML = `<h1>Join the game</h1><p>Type the 4 digit code shown on the TV.</p><input id="pin" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" placeholder="----"><button id="go">Join</button>`;
+function showCode(){
+  stop(); setConn(false,'enter code'); colour('#ffd24d'); $('who').textContent='Dinlo Xmas';
+  main.innerHTML = `<h1>Join the game</h1><p>Type the 6 letter game code shown on the TV.</p><input id="pin" maxlength="6" autocomplete="off" autocapitalize="characters" placeholder="------" style="letter-spacing:.3em;text-transform:uppercase"><button id="go">Join</button>`;
   const i = $('pin'); i.focus();
-  $('go').onclick = ()=>{ if(/^\d{4}$/.test(i.value)){ pin = i.value; start(); } };
-  i.oninput = ()=>{ i.value = i.value.replace(/\D/g,'').slice(0,4); };
+  $('go').onclick = ()=>{ const v = i.value.toLowerCase().trim(); if(CODE_RE.test(v)){ code = v; start(); } };
+  i.oninput = ()=>{ i.value = i.value.replace(/[^a-zA-Z0-9]/g,'').slice(0,6); };
 }
-function showMsg(h,t,showPinBtn,retryBtn){
+function showMsg(h,t,showCodeBtn,retryBtn){
   lastKey = '';
-  main.innerHTML = `<h1>${h}</h1><p>${t}</p>${retryBtn?'<button id="retry">Try again</button>':''}${showPinBtn?'<button class="ghost" id="chg">Enter a different code</button>':''}`;
+  main.innerHTML = `<h1>${h}</h1><p>${t}</p>${retryBtn?'<button id="retry">Try again</button>':''}${showCodeBtn?'<button class="ghost" id="chg">Enter a different code</button>':''}`;
   const rb = $('retry'); if(rb) rb.onclick = ()=>{ kicked=false; start(); };
-  const b = $('chg'); if(b) b.onclick = ()=>{ localStorage.removeItem('dinloPin'); pin=''; clearTimeout(retry); try{peer&&peer.destroy();}catch(e){} showPin(); };
+  const b = $('chg'); if(b) b.onclick = ()=>{ localStorage.removeItem('dinloCode'); code=''; showCode(); };
 }
 function showTeams(){
   if(!hello) return;
@@ -187,7 +198,7 @@ function resultHtml(s){
 
 // keep the screen on while playing
 try{ if(navigator.wakeLock) navigator.wakeLock.request('screen').catch(()=>{}); document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible' && navigator.wakeLock) navigator.wakeLock.request('screen').catch(()=>{}); }); }catch(e){}
-document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible' && conn && !conn.open) start(); });
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible' && !kicked && CODE_RE.test(code)) start(); });
 
 start();
 })();
