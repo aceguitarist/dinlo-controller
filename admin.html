@@ -102,31 +102,74 @@ function onData(d){
   if(d.k==='a'){ st = d; setConn(true,'connected'); render(); }
 }
 
+const fmt = n => Math.round(n).toLocaleString() + ' SB';
+// one block per team for the betting games: this is how you say WHO a bet, pick, jump or cash-out is for
+function teamCtl(s){
+  const chips = x => (x.chips||[]).map(a=>`<button class="${x.a===a&&!x.all?'':'ghost'}" data-tm="${x.t}|bet|${a}|0" ${a>x.bank?'disabled':''} style="padding:.7rem .2rem;font-size:1rem">${a}</button>`).join('') + `<button class="${x.all?'warn':'ghost'}" data-tm="${x.t}|bet|${x.bank}|1" style="padding:.7rem .2rem;font-size:.9rem;grid-column:1/-1">ALL IN ${fmt(x.bank)}</button>`;
+  return s.tm.map((x,t)=>{
+    x.t = t; const d = (s.tm[0].ducks)||[];
+    let body = '', sum = 'Bank '+fmt(x.bank||0);
+    if(x.ph==='bet'){
+      if(x.g==='dk') body += `<div class="row" style="grid-template-columns:1fr 1fr 1fr;gap:.35rem">${d.map((u,i)=>`<button class="${x.d===i?'':'ghost'}" data-tm="${t}|pick|${i}" style="padding:.55rem .2rem;font-size:.8rem;border:2px solid ${u.col};line-height:1.1">#${i+1} ${esc(u.n)}<small style="display:block;opacity:.75">${u.odds}x</small></button>`).join('')}</div>`;
+      body += `<div class="row" style="grid-template-columns:1fr 1fr 1fr 1fr;gap:.35rem">${chips(x)}</div>`;
+      sum += x.a ? ' &middot; bet <b class="ok">'+fmt(x.a)+'</b>'+(x.g==='dk'&&x.d>=0?' on #'+(x.d+1):'') : ' &middot; no bet yet';
+    } else if(x.g==='sc' && x.ph==='fly'){
+      sum += ' &middot; '+fmt(x.a)+' riding';
+      body = x.cash!=null ? `<p class="ok">Safe at ${(+x.cash).toFixed(2)}x</p>` : `<button class="go" data-tm="${t}|cash" style="padding:1.1rem">CASH OUT ${x.m?fmt(x.a*x.m):''}</button>`;
+    } else if(x.g==='pc' && x.ph==='play'){
+      sum += ' &middot; '+fmt(x.a)+' riding';
+      if(x.st==='cashed') body = '<p class="ok">Banked</p>'; else if(x.st==='slipped') body = '<p class="no">Slipped in</p>';
+      else if(x.turn) body = `<div class="row"><button data-tm="${t}|jump" style="padding:1.1rem">JUMP<small style="display:block;font-size:.7rem;opacity:.75">${(x.nextMult||0).toFixed(2)}x &middot; ${x.pct}%</small></button>${x.pos>=1?`<button class="go" data-tm="${t}|cash" style="padding:1.1rem">CASH ${fmt(x.cashVal)}</button>`:''}</div><p class="small">Their turn ${x.left}s</p>`;
+      else body = '<p class="small">Waiting for their turn</p>';
+    } else if(x.res){ sum += ' &middot; '+(x.res.delta!=null?(x.res.delta>=0?'+':'-')+fmt(Math.abs(x.res.delta)):'done'); }
+    return `<div class="mq" style="border-color:${(s.cols&&s.cols[t])||'#ffd24d'}"><b style="color:#ffd24d;letter-spacing:.05em;text-transform:uppercase">${esc(s.names[t])}</b><span class="small" style="text-align:left">${sum}</span>${body}</div>`;
+  }).join('');
+}
 const DANGER = /end event|reset|award|finish|restart|replay|clear|delete|remove/i;
+// the team-name boxes live outside the part that is redrawn, so typing is never interrupted
+function ensureShell(){
+  if($('dyn')) return;
+  main.innerHTML = '<div id="dyn" style="display:flex;flex-direction:column;gap:.8rem"></div>' +
+    '<details id="nmBox"><summary>Team names</summary><div id="nmIn" style="display:flex;flex-direction:column;gap:.5rem;margin:.4rem 0"></div></details>' +
+    '<details id="jmpBox"><summary>Jump to a screen</summary><div class="row" id="jmpIn" style="margin:.4rem 0"></div></details>' +
+    '<p class="small" id="phn"></p>';
+  $('nmIn').innerHTML = [0,1,2].map(t=>`<input class="nm" data-t="${t}" maxlength="22" autocomplete="off" autocapitalize="words" spellcheck="false" style="font-size:1.1rem;letter-spacing:.02em;padding:.7rem;border-radius:10px;border:2px solid #ffd24d;background:rgba(0,0,0,.4);color:#fff;width:100%;user-select:text;-webkit-user-select:text"> `).join('') + '<button id="nmSave" class="go">Save names</button>';
+  main.querySelectorAll('.nm').forEach(i=>i.oninput = ()=>{ i.dataset.dirty = '1'; });
+  $('nmSave').onclick = ()=>{ const v = [...main.querySelectorAll('.nm')].map(i=>i.value); main.querySelectorAll('.nm').forEach(i=>delete i.dataset.dirty); cmd('names',{v}); $('nmSave').textContent = 'Saved'; setTimeout(()=>{ const b=$('nmSave'); if(b) b.textContent='Save names'; },1200); };
+}
 function render(){
   const s = st; if(!s) return;
-  const key = JSON.stringify([s.cur,s.title,s.sub,s.acts,s.scores,s.names,s.mq,s.pop,s.phones,armed]);
+  ensureShell();
+  // names: keep what you are typing; otherwise follow the show
+  main.querySelectorAll('.nm').forEach(i=>{ const t = +i.dataset.t; if(document.activeElement!==i && !i.dataset.dirty && i.value!==s.names[t]) i.value = s.names[t]; });
+  $('jmpIn').innerHTML = s.jump.map(j=>`<button class="ghost" data-go="${j[0]}">${esc(j[1])}</button>`).join('');
+  $('jmpIn').querySelectorAll('[data-go]').forEach(b=>b.onclick = ()=>{ if(confirm('Jump to '+b.textContent+'?')) cmd('go',{n:+b.dataset.go}); });
+  $('phn').textContent = 'Phones linked: '+s.phones+'/3';
+  const key = JSON.stringify([s.cur,s.title,s.sub,s.acts,s.off,s.scores,s.names,s.mq,s.pop,s.phones,s.doors,s.rs,s.canScore,s.tm,armed]);
   if(key===lastKey) return; lastKey = key;
-  const open = (document.querySelector('details')||{}).open;
   let h = `<div class="now"><b>${esc(s.title)}</b><span>${esc(s.sub||'')}</span></div>`;
   if(s.mq){
     const q = s.mq;
     h += `<div class="mq"><div class="film">${q.q>=0?esc(q.film):'Title screen'}</div><p class="small">${q.q>=0?'Answer to question '+(q.q+1)+' of '+q.n:'Press Next to begin'}</p>`;
-    h += (q.ans||[]).map(a=>`<div class="a"><span>${esc(s.names[a.t])}</span><span>${a.lock?'locked':(a.txt?'typing':'-')}${a.txt?' &middot; '+esc(a.txt):''} <b class="${a.ok?'ok':'no'}">${a.ok?'&#10003;':'&#10007;'}</b></span></div>`).join('');
-    h += `</div><div class="row3"><button class="ghost" data-key="1">Flip 1</button><button class="ghost" data-key="2">Flip 2</button><button class="ghost" data-key="3">Flip 3</button></div><button class="ghost" data-key="r">Replay clip</button>`;
+    h += (q.ans||[]).map(a=>`<div class="a"><span>${esc(s.names[a.t])}</span><span>${a.lock?'locked':(a.txt?'typing':'-')}${a.txt?' &middot; '+esc(a.txt):''}</span></div>`).join('');
+    h += `</div>`;
+    if((q.ans||[]).length) h += `<p class="small">Marks (tap a team to flip it between right and wrong)</p><div class="acts">${q.ans.map(a=>`<button class="ghost" data-key="${a.t+1}">${esc(s.names[a.t])}: <b class="${a.ok?'ok':'no'}">${a.ok?'&#10003; right':'&#10007; wrong'}</b></button>`).join('')}</div>`;
+    h += `<button class="ghost" data-key="r">Replay clip</button>`;
   }
   h += `<div class="pair"><button class="big ghost" id="bk">&#9664; Back</button><button class="big go" id="nx">Next &#9654;</button></div>`;
-  if(s.acts && s.acts.length) h += `<div class="acts">` + s.acts.map((a,i)=>{ const danger = DANGER.test(a); const conf = armed===i; return `<button data-i="${i}" data-l="${esc(a)}" class="${conf?'warn':''}">${conf?'Tap again: ':''}${esc(a)}</button>`; }).join('') + `</div>`;
-  h += `<div class="row"><button class="ghost" id="esc">${s.pop?'Close pop-up':'Menu / Esc'}</button><button class="ghost" id="mute">Mute</button></div>`;
-  h += `<div class="sc">${[0,1,2].map(t=>`<div>${esc(s.names[t])}<b>${s.scores[t]}</b></div>`).join('')}</div>`;
-  h += `<details ${open?'open':''}><summary>Jump to a screen</summary><div class="row">${s.jump.map(j=>`<button class="ghost" data-go="${j[0]}">${esc(j[1])}</button>`).join('')}</div></details>`;
-  h += `<p class="small">Phones linked: ${s.phones}/3</p>`;
-  main.innerHTML = h;
+  if(s.tm) h += teamCtl(s);
+  if(s.doors && s.doors.length) h += `<p class="small">Open a door</p><div class="row">${s.doors.map(d=>`<button class="${d.rev?'ghost':''}" data-door="${d.i}">Door ${d.door}<small style="display:block;font-size:.7rem;opacity:.75;margin-top:.15rem;letter-spacing:.02em;text-transform:none">${d.rev&&d.name?esc(d.name):'Event #'+(d.i+1)}</small></button>`).join('')}</div>`;
+  if(s.acts && s.acts.length) h += `<div class="acts">` + s.acts.map((a,i)=>{ const conf = armed===i; return `<button data-i="${i}" data-l="${esc(a)}" class="${conf?'warn':''}" ${s.off&&s.off[i]?'disabled':''}>${conf?'Tap again: ':''}${esc(a)}</button>`; }).join('') + `</div>`;
+  h += `<div class="row3"><button class="ghost" id="esc">${s.pop?'Close pop-up':'Menu / Esc'}</button><button class="ghost" id="mute">Mute</button><button class="ghost" id="phb">Phones ${s.phones}/3</button></div>`;
+  if(s.canScore) h += `<p class="small">${s.rs?'Points this round'+(s.rs.ev?' &middot; '+esc(s.rs.ev):'')+' (fix any mistakes)':'Scores (presents)'}</p><div class="acts">${[0,1,2].map(t=>`<div style="display:grid;grid-template-columns:1fr auto auto auto;gap:.5rem;align-items:center"><span>${esc(s.names[t])}</span><button class="ghost" data-sc="${t},-1" style="padding:.7rem 1.1rem;font-size:1.3rem">&minus;</button><b style="font-size:1.5rem;color:#ffd24d;min-width:2ch;text-align:center">${s.rs?s.rs.pts[t]:s.scores[t]}</b><button class="go" data-sc="${t},1" style="padding:.7rem 1.1rem;font-size:1.3rem">+</button></div>`).join('')}</div>`;
+  const d = $('dyn'); d.innerHTML = h;
   $('bk').onclick = ()=>cmd('prev'); $('nx').onclick = ()=>cmd('next');
-  $('esc').onclick = ()=>cmd('esc'); $('mute').onclick = ()=>cmd('mute');
-  main.querySelectorAll('[data-key]').forEach(b=>b.onclick = ()=>cmd('key',{key:b.dataset.key}));
-  main.querySelectorAll('[data-go]').forEach(b=>b.onclick = ()=>{ if(confirm('Jump to '+b.textContent+'?')) cmd('go',{n:+b.dataset.go}); });
-  main.querySelectorAll('[data-i]').forEach(b=>b.onclick = ()=>{
+  $('esc').onclick = ()=>cmd('esc'); $('mute').onclick = ()=>cmd('mute'); $('phb').onclick = ()=>cmd('phones');
+  d.querySelectorAll('[data-tm]').forEach(b=>b.onclick = ()=>{ buzz(15); const [t,k,v,all] = b.dataset.tm.split('|'); const msg = {k}; if(k==='bet'){ msg.a = +v; msg.all = all==='1'; } if(k==='pick') msg.d = +v; send({c:'team',tm:+t,m:msg}); });
+  d.querySelectorAll('[data-key]').forEach(b=>b.onclick = ()=>cmd('key',{key:b.dataset.key}));
+  d.querySelectorAll('[data-door]').forEach(b=>b.onclick = ()=>cmd('door',{i:+b.dataset.door}));
+  d.querySelectorAll('[data-sc]').forEach(b=>b.onclick = ()=>{ const [t,dd] = b.dataset.sc.split(',').map(Number); buzz(10); send({c:'score',tm:t,d:dd}); });
+  d.querySelectorAll('[data-i]').forEach(b=>b.onclick = ()=>{
     const i = +b.dataset.i, l = b.dataset.l;
     if(DANGER.test(l) && armed!==i){ armed = i; clearTimeout(armT); armT = setTimeout(()=>{ armed = null; lastKey=''; render(); },3000); lastKey=''; render(); buzz(15); return; }
     armed = null; clearTimeout(armT); cmd('act',{i, l});
