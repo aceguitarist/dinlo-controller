@@ -63,7 +63,7 @@ const rnd = (n,a) => { let s=''; for(let i=0;i<n;i++) s+=a[Math.floor(Math.rando
 const CODE_RE = /^[a-z0-9]{6}$/;
 let code = ((location.hash||'').replace('#','').toLowerCase().match(/[a-z0-9]{6}/)||[''])[0] || localStorage.getItem('dinloCode') || '';
 let cid = localStorage.getItem('dinloCid'); if(!/^[a-z0-9]{10}$/.test(cid||'')){ cid = rnd(10,'abcdefghijklmnopqrstuvwxyz0123456789'); localStorage.setItem('dinloCid',cid); }
-let typed = '', sentQ = -1, es = null, hello = null, myTeam = -1, state = null, lastKey = '', kicked = false, lastN = 0, lastPong = 0, hb = null, probe = null, watch = null;
+let typed = '', cgTyped = '', cgQ = -1, sentQ = -1, es = null, hello = null, myTeam = -1, state = null, lastKey = '', kicked = false, lastN = 0, lastPong = 0, hb = null, probe = null, watch = null;
 window.addEventListener('error', e=>{ if(!main.innerHTML.trim()) main.innerHTML = '<h1>Something went wrong</h1><p class="small">'+String(e.message||e).replace(/</g,'&lt;')+'</p>'; });
 const buzz = p => { try{ navigator.vibrate && navigator.vibrate(p); }catch(e){} };
 
@@ -135,14 +135,16 @@ function showMsg(h,t,showCodeBtn,retryBtn){
 }
 function showTeams(){
   if(!hello) return;
-  colour('#ffd24d'); $('who').textContent = 'Pick your team';
-  main.innerHTML = `<h1>Who are you?</h1><p>One captain per team plays on the phone.</p>` +
-    [0,1,2].map(t=>`<button data-t="${t}" style="--tc:${hello.cols[t]}">${esc(hello.names[t])}${hello.taken[t]?' (has a captain)':''}</button>`).join('');
+  const solo = !!hello.solo;      // the Christmas edition sets this (one player per phone); the original game does not, so it keeps the captain wording
+  colour('#ffd24d'); $('who').textContent = solo ? 'Pick your name' : 'Pick your team';
+  main.innerHTML = `<h1>Who are you?</h1><p>${solo ? 'One phone per player.' : 'One captain per team plays on the phone.'}</p>` +
+    [0,1,2].map(t=>`<button data-t="${t}" style="--tc:${hello.cols[t]}">${esc(hello.names[t])}${hello.taken[t]?(solo?' (phone connected)':' (has a captain)'):''}</button>`).join('');
   main.querySelectorAll('button').forEach(b=> b.onclick = ()=>send({k:'join',team:+b.dataset.t}));
 }
 function showTaken(t){
-  main.innerHTML = `<h1>Already taken</h1><p>${esc(hello?hello.names[t]:'That team')} already has a captain on a phone. If that is you (new phone or refresh), take over.</p>
-    <button id="take" style="--tc:${hello?hello.cols[t]:'#ffd24d'}">Take over</button><button class="ghost" id="back">Pick another team</button>`;
+  const solo = !!(hello && hello.solo);
+  main.innerHTML = `<h1>Already taken</h1><p>${esc(hello?hello.names[t]:'That team')} already has a ${solo?'phone connected':'captain on a phone'}. If that is you (new phone or refresh), take over.</p>
+    <button id="take" style="--tc:${hello?hello.cols[t]:'#ffd24d'}">Take over</button><button class="ghost" id="back">${solo?'Pick another name':'Pick another team'}</button>`;
   $('take').onclick = ()=>send({k:'join',team:t,force:true});
   $('back').onclick = showTeams;
 }
@@ -163,7 +165,7 @@ function render(){
   const head = `<p class="bank">Bank: <b class="gold">${fmt(s.bank||0)}</b></p>`;
   let key, html, after;
   if(!s.g || s.ph==='rules'){
-    key='wait'; html = `<h1>Waiting</h1><p>Your captain controls appear when a game with phones starts.</p>`;
+    key='wait'; html = `<h1>Waiting</h1><p>Your ${hello&&hello.solo?'':'captain '}controls appear when a game with phones starts.</p>`;
   } else if(s.g==='dk'){
     if(s.ph==='bet'){
       key='dk|'+s.d+'|'+s.a+'|'+s.all+'|'+s.bank+'|'+s.round;
@@ -175,8 +177,32 @@ function render(){
       html = `<h1 class="${r.win?'safe':'lost'}">${r.win?'Winner!':'Beaten'}</h1><p>${r.win?'#'+(r.d+1)+' '+esc(s.ducks[r.d].n)+' won it':'#'+(r.first+1)+' '+esc(s.ducks[r.first].n)+' won, you backed #'+(r.d+1)}</p><div class="big ${r.delta>=0?'safe':'lost'}">${r.delta>=0?'+':'-'}${fmt(Math.abs(r.delta))}</div><p class="bank">Bank: <b class="gold">${fmt(s.bank||0)}</b></p>`; }
     else if(s.ph==='final'){ key='dkfinal|'+s.bank; html = `<h1>Final standings</h1>${head}<p>See the TV for presents.</p>`; }
     else { key='dkw'; html = `<h1>Waiting</h1><p>The next race opens soon.</p>`; }
-  } else if(s.g==='mq'){
-    const who = esc(s.who||'');
+  } else if(s.g==='cg'){
+    if(s.q!==cgQ){ cgQ = s.q; cgTyped = ''; }
+    const pts = `<p class="bank">Points: <b class="gold">${s.tot||0}</b></p>`;
+    if(s.ph==='title'){ key='cgt'; html = `<h1>The Big Guess</h1><p>${s.n} questions. Every answer is a number, and the nearest guess scores most.</p><p class="small">Eyes on the TV.</p>`; }
+    else if(s.ph==='guess'){
+      if(s.locked){ key='cgl|'+s.q; html = `<h1 class="safe">Locked in</h1><div class="big gold">${esc(s.said)}</div><p class="small">Eyes on the TV.</p>`; }
+      else { key='cgg|'+s.q; html = `<h1>Question ${s.q+1} of ${s.n}</h1><p>${esc(s.qt)}</p><div class="timer" id="tm"></div><input id="cgin" class="ans" inputmode="decimal" maxlength="14" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Your guess (${esc(s.unit)})"><button id="send">Lock it in</button>`;
+        after = ()=>{ const i=$('cgin'); i.value = cgTyped; i.focus(); let tmr=null;
+          i.oninput = ()=>{ i.value = i.value.replace(/[^0-9.,]/g,''); cgTyped = i.value; clearTimeout(tmr); tmr = setTimeout(()=>send({k:'cg',q:s.q,v:cgTyped,final:false}),250); };
+          $('send').onclick = ()=>{ if(!/[0-9]/.test(i.value)) return; cgTyped = i.value; buzz(30); send({k:'cg',q:s.q,v:cgTyped,final:true}); }; }; }
+    } else if(s.ph==='reveal'){ const r = s.res; key='cgr|'+s.q+'|'+(r?r.pts:'n');
+      html = r ? `<h1 class="${r.pts?'safe':'lost'}">${r.pts?'+'+r.pts+' points':'No points'}</h1><p>The answer: <b class="gold">${esc(r.a)}</b></p><p>${r.v?'You guessed '+esc(r.v)+(r.err==='0'?' (spot on!)':' (out by '+esc(r.err)+')'):'You did not guess in time.'}</p>${pts}` : `<h1>Here it comes...</h1><p>Eyes on the TV.</p>`; }
+    else if(s.ph==='end'){ key='cge|'+s.tot+'|'+s.place; html = `<h1>That's a wrap!</h1><div class="big gold">${s.tot} pts</div><p>You finished <b class="gold">${['1st','2nd','3rd'][(s.place||1)-1]||''}</b>. The TV has the presents.</p>`; }
+    else { key='cgx'; html = `<h1>The Big Guess</h1><p>Hang on.</p>`; }
+  } else if(s.g==='sh'){
+    const pts = `<p class="bank">Points: <b class="gold">${s.tot||0}</b></p>`;
+    if(s.ph==='title'){ key='sht'; html = `<h1>Santa's Search History</h1><p>${s.n} rounds. Which gets Googled more? Tap your answer, fast.</p><p class="small">Eyes on the TV.</p>`; }
+    else if(s.ph==='guess'){
+      if(s.locked){ key='shl|'+s.q; html = `<h1 class="safe">Locked in</h1><div class="big gold" style="font-size:2.2rem">${esc(s.picked===0?s.l:s.r)}</div><p class="small">Eyes on the TV.</p>`; }
+      else { key='shg|'+s.q; html = `<h1>Round ${s.q+1} of ${s.n}</h1><p>Which gets Googled more?</p><div class="timer" id="tm"></div><button id="shb0" class="jump" style="font-size:1.7rem">${esc(s.l)}</button><button id="shb1" class="jump" style="font-size:1.7rem">${esc(s.r)}</button>`;
+        after = ()=>{ [0,1].forEach(i=>{ $('shb'+i).onclick = ()=>{ buzz(30); send({k:'sh',q:s.q,v:i}); }; }); }; }
+    } else if(s.ph==='reveal'){ const r = s.res; key='shr|'+s.q+'|'+(r?r.pts+'|'+r.streak:'n');
+      html = r ? `<h1 class="${r.ok?'safe':'lost'}">${r.ok?(r.streak>=3?r.streak+' in a row! +'+r.pts:'Right! +'+r.pts):(r.pick==null?'Too slow':'Wrong')}</h1><p>${esc(s.l)}: <b class="gold">${esc(r.lv)}</b></p><p>${esc(s.r)}: <b class="gold">${esc(r.rv)}</b></p><p class="small">searches a month</p>${pts}` : `<h1>Here it comes...</h1><p>Eyes on the TV.</p>`; }
+    else if(s.ph==='end'){ key='she|'+s.tot+'|'+s.place; html = `<h1>That's a wrap!</h1><div class="big gold">${s.tot} pts</div><p>You finished <b class="gold">${['1st','2nd','3rd'][(s.place||1)-1]||''}</b>. The TV has the presents.</p>`; }
+    else { key='shx'; html = `<h1>Santa's Search History</h1><p>Hang on.</p>`; }
+  } else if(s.g==='mq'){    const who = esc(s.who||'');
     if(!s.who){ key='mqno'; html = `<h1>Movie quiz</h1><p>Your team has no players set for the quiz. The host can set them on the TV.</p>`; }
     else if(s.ph==='title'){ key='mqt|'+s.pl.join(); html = `<h1>Movie quiz</h1><p>On your team: <b class="gold">${s.pl.map(esc).join(' and ')}</b>. You take turns, one question each.</p><p>First up: <b class="gold">${who}</b></p>`; }
     else if(s.ph==='ready'){ key='mqr|'+s.q+'|'+s.who; html = `<h1>Question ${s.q+1} of ${s.n}</h1><p>Hand the phone to</p><div class="who">${who}</div><p class="small">Type the film when the clip plays.</p>`; }
@@ -223,7 +249,7 @@ function render(){
   if(key!==lastKey){ lastKey = key; main.innerHTML = html; if(after) after(); }
   // live numbers that change every frame without rebuilding the screen
   if(s.g==='sc' && s.ph==='fly' && s.cash==null && $('cm')){ $('cm').textContent = s.m.toFixed(2)+'x'; $('cv').textContent = 'CASH OUT ' + fmt(s.a*s.m); }
-  if((s.g==='pc' || (s.g==='mq' && s.ph==='guess')) && $('tm')){ const tm=$('tm'); tm.textContent = s.left+'s'; tm.className = 'timer'+(s.left<=5?' urgent':''); }
+  if((s.g==='pc' || (s.g==='mq' && s.ph==='guess') || (s.g==='cg' && s.ph==='guess') || (s.g==='sh' && s.ph==='guess')) && $('tm')){ const tm=$('tm'); tm.textContent = s.left+'s'; tm.className = 'timer'+(s.left<=5?' urgent':''); }
 }
 function resultHtml(s){
   const r = s.res;
